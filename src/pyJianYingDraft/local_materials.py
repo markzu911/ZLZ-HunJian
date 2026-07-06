@@ -5,6 +5,56 @@ import pymediainfo
 from typing import Optional, Literal
 from typing import Dict, Any
 
+
+def _media_number(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+
+    text = str(value).strip()
+    if not text:
+        return None
+
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _timecode_seconds(value: Any) -> Optional[float]:
+    text = str(value or "").strip()
+    if ":" not in text:
+        return None
+
+    try:
+        total = 0.0
+        for part in text.split(":"):
+            total = total * 60 + float(part)
+        return total
+    except ValueError:
+        return None
+
+
+def _duration_ms_to_us(value: Any, path: str) -> int:
+    duration_ms = _media_number(value)
+    if duration_ms is not None and duration_ms > 0:
+        return int(round(duration_ms * 1_000))
+
+    duration_seconds = _timecode_seconds(value)
+    if duration_seconds is not None and duration_seconds > 0:
+        return int(round(duration_seconds * 1_000_000))
+
+    raise ValueError(f"Could not read media duration for {path}: {value!r}")
+
+
+def _dimension_to_int(value: Any, name: str, path: str) -> int:
+    number = _media_number(value)
+    if number is None or number <= 0:
+        raise ValueError(f"Could not read media {name} for {path}: {value!r}")
+    return int(round(number))
+
+
 class CropSettings:
     """素材的裁剪设置, 各属性均在0-1之间, 注意素材的坐标原点在左上角"""
 
@@ -95,9 +145,11 @@ class VideoMaterial:
             pymediainfo.MediaInfo.parse(path, mediainfo_options={"File_TestContinuousFileNames": "0"})  # type: ignore
         # 有视频轨道的视为视频素材
         if len(info.video_tracks):
+            video_track = info.video_tracks[0]
             self.material_type = "video"
-            self.duration = int(info.video_tracks[0].duration * 1e3)  # type: ignore
-            self.width, self.height = info.video_tracks[0].width, info.video_tracks[0].height  # type: ignore
+            self.duration = _duration_ms_to_us(video_track.duration, path)  # type: ignore
+            self.width = _dimension_to_int(video_track.width, "width", path)  # type: ignore
+            self.height = _dimension_to_int(video_track.height, "height", path)  # type: ignore
         # gif文件使用imageio库获取长度
         elif postfix.lower() == ".gif":
             import imageio
@@ -105,12 +157,14 @@ class VideoMaterial:
 
             self.material_type = "video"
             self.duration = int(round(gif.get_meta_data()['duration'] * gif.get_length() * 1e3))
-            self.width, self.height = info.image_tracks[0].width, info.image_tracks[0].height  # type: ignore
+            self.width = _dimension_to_int(info.image_tracks[0].width, "width", path)  # type: ignore
+            self.height = _dimension_to_int(info.image_tracks[0].height, "height", path)  # type: ignore
             gif.close()
         elif len(info.image_tracks):
             self.material_type = "photo"
             self.duration = 10800000000  # 相当于3h
-            self.width, self.height = info.image_tracks[0].width, info.image_tracks[0].height  # type: ignore
+            self.width = _dimension_to_int(info.image_tracks[0].width, "width", path)  # type: ignore
+            self.height = _dimension_to_int(info.image_tracks[0].height, "height", path)  # type: ignore
         else:
             raise ValueError(f"输入的素材文件 {path} 没有视频轨道或图片轨道")
 
@@ -175,7 +229,7 @@ class AudioMaterial:
             raise ValueError("音频素材不应包含视频轨道")
         if not len(info.audio_tracks):
             raise ValueError(f"给定的素材文件 {path} 没有音频轨道")
-        self.duration = int(info.audio_tracks[0].duration * 1e3)  # type: ignore
+        self.duration = _duration_ms_to_us(info.audio_tracks[0].duration, path)  # type: ignore
 
     def export_json(self) -> Dict[str, Any]:
         return {

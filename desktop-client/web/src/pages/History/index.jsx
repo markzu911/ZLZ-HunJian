@@ -35,7 +35,16 @@ function HistoryPage() {
     setIsLoading(true);
     try {
       // 从electronService获取完整历史记录
-      let allHistory = await electronService.getHistoryRecord() || [];
+      const electronHistory = await electronService.getHistoryRecord() || [];
+      const browserHistory = JSON.parse(localStorage.getItem("capcutMate.aiMixHistory") || "[]");
+      let allHistory = [...browserHistory, ...electronHistory];
+      const seen = new Set();
+      allHistory = allHistory.filter((item) => {
+        const key = item.draft_url || item.id;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
       // 按时间倒序排列，使最新的草稿在最前面
       allHistory = allHistory.sort(
         (a, b) => new Date(b.time) - new Date(a.time),
@@ -172,8 +181,8 @@ function HistoryPage() {
                   className="hover-effect"
                 >
                   <div className="d-flex justify-content-between align-items-center mb-2">
-                    <div style={{ fontSize: "16px", fontWeight: "500" }}>
-                      草稿 #{item.id}
+                    <div className="history-draft-title">
+                      草稿 #{item.id || item.draft_id || index + 1}
                     </div>
                   </div>
 
@@ -207,7 +216,7 @@ function HistoryPage() {
                             className="clock-history"
                           />
                           <span style={{ fontSize: "14px", color: "#666" }}>
-                            解析时间:{" "}
+                            生成时间:{" "}
                           </span>
                           <span
                             style={{

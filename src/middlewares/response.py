@@ -21,6 +21,9 @@ class ResponseMiddleware(BaseHTTPMiddleware):
             lang = self._get_language_from_request(request)
             response = await call_next(request)
 
+            if request.url.path.startswith("/output/"):
+                return response
+
             # 处理非200状态码的响应
             if response.status_code != 200:
                 return await self._handle_non_200_response(response, lang)

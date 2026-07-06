@@ -15,7 +15,7 @@ from src.schemas.get_image_animations import GetImageAnimationsResponse
 from src.schemas.easy_create_material import EasyCreateMaterialResponse
 from src.schemas.save_draft import SaveDraftResponse
 from src.schemas.create_draft import CreateDraftResponse
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request, Depends, File, Form, UploadFile
 import asyncio
 from src.schemas.create_draft import CreateDraftRequest, CreateDraftResponse
 from src.schemas.add_videos import AddVideosRequest, AddVideosResponse
@@ -54,14 +54,229 @@ from src.schemas.get_url import GetUrlRequest, GetUrlResponse
 from src.schemas.str_list_to_objs import StrListToObjsRequest, StrListToObjsResponse
 from src.schemas.str_to_list import StrToListRequest, StrToListResponse
 from src.schemas.objs_to_str_list import ObjsToStrListRequest, ObjsToStrListResponse
+from src.schemas.ai_mix import AiMixRequest, AiMixResponse
+from src.schemas.local_draft import (
+    BuiltinAudioOptionsResponse,
+    ExtractBuiltinAudioRequest,
+    ExtractBuiltinAudioResponse,
+    InstallDraftRequest,
+    InstallDraftResponse,
+    LocalConfigResponse,
+    UpdateLocalConfigRequest,
+    WusoundVoiceOptionsResponse,
+)
+from src.schemas.video_use import AnalyzeMaterialsRequest, AnalyzeMaterialsResponse
+from src.schemas.hyperframes import HyperFramesOptimizeRequest, HyperFramesOptimizeResponse
+from src.schemas.edl_planner import PlanEdlWithGlmRequest, PlanEdlWithGlmResponse
+from src.schemas.material_workflow import AnalyzeContentRequest, AnalyzeContentResponse, UploadMaterialsResponse
+from src.schemas.delete_material_group import DeleteMaterialGroupRequest, DeleteMaterialGroupResponse
 from src import service
 from src.service.get_text_effects import get_text_effects as get_text_effects_service
-from typing import Annotated
+from typing import Annotated, List
 from src.utils.logger import logger
 import config
+from exceptions import CustomError, CustomException
 
 
 router = APIRouter(prefix="/v1", tags=["v1"])
+
+
+def _append_summary_note(summary: str | None, note: str) -> str:
+    summary = (summary or "").strip()
+    return f"{summary}\n{note}" if summary else note
+
+
+@router.post(path="/upload_materials", response_model=UploadMaterialsResponse)
+async def upload_materials(
+    files: List[UploadFile] = File(...),
+    project_name: str = Form(default="upload"),
+) -> UploadMaterialsResponse:
+    """
+    Upload video/image/audio files into a local material directory.
+    """
+    result = await service.save_uploaded_materials(files=files, project_name=project_name)
+    return UploadMaterialsResponse(**result)
+
+
+@router.post(path="/delete_material_group", response_model=DeleteMaterialGroupResponse)
+def delete_material_group(request: DeleteMaterialGroupRequest) -> DeleteMaterialGroupResponse:
+    """
+    Delete a material group and all its associated files.
+    """
+    result = service.delete_material_group(
+        upload_id=request.upload_id,
+        materials_dir=request.materials_dir,
+    )
+    return DeleteMaterialGroupResponse(**result)
+
+
+@router.post(path="/analyze_content_with_glm", response_model=AnalyzeContentResponse)
+def analyze_content_with_glm(request: AnalyzeContentRequest) -> AnalyzeContentResponse:
+    """
+    Use video-use transcription plus GLM visual understanding to generate
+    editable video copy before EDL planning.
+    """
+    result = service.analyze_content_with_glm(
+        materials_dir=request.materials_dir,
+        selected_material_paths=request.selected_material_paths,
+        analysis_goal=request.analysis_goal,
+        target_duration=request.target_duration,
+        width=request.width,
+        height=request.height,
+        glm_model=request.glm_model,
+        glm_vision_model=request.glm_vision_model,
+        glm_api_base=request.glm_api_base,
+        glm_api_key=request.glm_api_key,
+        glm_temperature=request.glm_temperature,
+        max_visual_frames=request.max_visual_frames,
+    )
+    return AnalyzeContentResponse(**result)
+
+
+@router.post(path="/ai_mix_package", response_model=AiMixResponse)
+def ai_mix_package(request: AiMixRequest) -> AiMixResponse:
+    """
+    Generate a local AI editing package for CapCut/Jianying.
+    """
+    package = service.create_ai_mix_package(request)
+    return AiMixResponse(**package)
+
+
+@router.post(path="/analyze_materials", response_model=AnalyzeMaterialsResponse)
+def analyze_materials(request: AnalyzeMaterialsRequest) -> AnalyzeMaterialsResponse:
+    """
+    Analyze video/image/audio materials using video-use transcription.
+    Auto-fills captions, beat labels, and content-aware suggestions.
+    """
+    result = service.analyze_materials(
+        materials_dir=request.materials_dir,
+        language=request.language,
+        num_speakers=request.num_speakers,
+        target_duration=request.target_duration,
+        analysis_goal=request.analysis_goal,
+        auto_fill_captions=request.auto_fill_captions,
+        auto_fill_beats=request.auto_fill_beats,
+    )
+    if request.use_glm_planner:
+        try:
+            planner = service.plan_edl_with_glm(
+                analysis=result,
+                analysis_goal=request.analysis_goal,
+                target_duration=request.target_duration,
+                visual_descriptions=[item.model_dump() for item in request.visual_descriptions],
+                width=request.width,
+                height=request.height,
+                model=request.glm_model,
+                api_base=request.glm_api_base,
+                api_key=request.glm_api_key,
+                temperature=request.glm_temperature,
+                work_dir=result.get("work_dir"),
+            )
+            result = service.merge_glm_edl_into_analysis(result, planner, request.analysis_goal)
+        except CustomException as exc:
+            if exc.err is not CustomError.MODEL_RATE_LIMIT:
+                raise
+            logger.warning("GLM EDL planner rate limited; returning base material analysis")
+            result["summary"] = _append_summary_note(
+                result.get("summary"),
+                f"GLM EDL 未生成：{exc.detail or exc.err.cn_message}",
+            )
+    return AnalyzeMaterialsResponse(**result)
+
+
+@router.post(path="/plan_edl_with_glm", response_model=PlanEdlWithGlmResponse)
+def plan_edl_with_glm(request: PlanEdlWithGlmRequest) -> PlanEdlWithGlmResponse:
+    """
+    Plan an editing EDL with GLM from user goal, transcript, visual
+    descriptions, and material metadata.
+    """
+    analysis = request.analysis or {
+        "materials_dir": request.materials_dir,
+        "clips": request.materials,
+        "visual_descriptions": [item.model_dump() for item in request.visual_descriptions],
+    }
+    result = service.plan_edl_with_glm(
+        analysis=analysis,
+        analysis_goal=request.analysis_goal,
+        target_duration=request.target_duration,
+        visual_descriptions=[item.model_dump() for item in request.visual_descriptions],
+        approved_copy=request.approved_copy,
+        content_brief=request.content_brief,
+        width=request.width,
+        height=request.height,
+        model=request.model,
+        api_base=request.api_base,
+        api_key=request.api_key,
+        temperature=request.temperature,
+    )
+    return PlanEdlWithGlmResponse(**result)
+
+
+@router.post(path="/optimize_with_hyperframes", response_model=HyperFramesOptimizeResponse)
+def optimize_with_hyperframes(request: HyperFramesOptimizeRequest) -> HyperFramesOptimizeResponse:
+    """
+    Optimize a CapCut draft by rendering HyperFrames full MP4 material
+    packages, then adding them back to the draft as video clips.
+    """
+    result = service.optimize_with_hyperframes(
+        draft_url=request.draft_url,
+        job_id=request.job_id,
+        style=request.style,
+        width=request.width,
+        height=request.height,
+        overlay_clips=request.overlay_clips,
+        quality=request.quality,
+        auto_add_to_draft=request.auto_add_to_draft,
+    )
+    return HyperFramesOptimizeResponse(**result)
+
+
+@router.get(path="/local_config", response_model=LocalConfigResponse)
+def local_config() -> LocalConfigResponse:
+    return LocalConfigResponse(**service.get_local_config())
+
+
+@router.post(path="/local_config", response_model=LocalConfigResponse)
+def update_local_config(request: UpdateLocalConfigRequest) -> LocalConfigResponse:
+    return LocalConfigResponse(**service.update_local_config(draft_save_path=request.draft_save_path))
+
+
+@router.post(path="/install_draft", response_model=InstallDraftResponse)
+def install_draft(request: InstallDraftRequest) -> InstallDraftResponse:
+    installed = service.install_draft(
+        draft_url=request.draft_url,
+        draft_id=request.draft_id,
+        target_dir=request.target_dir,
+    )
+    return InstallDraftResponse(**installed)
+
+
+@router.get(path="/builtin_audio_options", response_model=BuiltinAudioOptionsResponse)
+def builtin_audio_options() -> BuiltinAudioOptionsResponse:
+    return BuiltinAudioOptionsResponse(
+        options=service.get_builtin_audio_options(),
+        config_path=service.get_builtin_audio_config_path(),
+    )
+
+
+@router.get(path="/wusound_voice_options", response_model=WusoundVoiceOptionsResponse)
+def wusound_voice_options() -> WusoundVoiceOptionsResponse:
+    try:
+        return WusoundVoiceOptionsResponse(**service.get_wusound_voice_options())
+    except Exception as exc:
+        logger.warning("Wusound voice options unavailable: %s", exc)
+        return WusoundVoiceOptionsResponse(
+            configured=False,
+            options=[],
+            message=str(exc),
+            raw_count=0,
+        )
+
+
+@router.post(path="/extract_builtin_audio", response_model=ExtractBuiltinAudioResponse)
+def extract_builtin_audio(request: ExtractBuiltinAudioRequest) -> ExtractBuiltinAudioResponse:
+    result = service.extract_builtin_audio_from_sample_draft(request.sample_draft_path)
+    return ExtractBuiltinAudioResponse(**result)
 
 @router.post(path="/create_draft", response_model=CreateDraftResponse)
 def create_draft(cdr: CreateDraftRequest) -> CreateDraftResponse:

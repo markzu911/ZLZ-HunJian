@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from src.utils.logger import logger
-from src.pyJianYingDraft import ScriptFile, trange, AudioSceneEffectType, VideoSceneEffectType, VideoCharacterEffectType
+from src.pyJianYingDraft import ScriptFile, trange, AudioSceneEffectType, ToneEffectType, VideoSceneEffectType, VideoCharacterEffectType
 import src.pyJianYingDraft as draft
 from src.pyJianYingDraft.local_materials import AudioMaterial
 from src.utils.draft_cache import DRAFT_CACHE
@@ -258,6 +258,13 @@ def find_audio_effect_type(audio_effect: str):
                 effect_type = effect_meta
                 break
     
+    # 如果没找到，则尝试在ToneEffectType中查找（音色：解说小帅、知性女声等）
+    if effect_type is None:
+        for effect_name, effect_meta in ToneEffectType.__members__.items():
+            if effect_meta.value.name == audio_effect:
+                effect_type = effect_meta
+                break
+    
     return effect_type
 
 
@@ -359,7 +366,8 @@ def add_audio_to_draft(
         update_audio_time_params(audio, start_time, end_time)
         
         # 5. 创建音频片段
-        audio_segment = create_audio_segment(audio_path, start_time, segment_duration, audio)
+        audio["_actual_duration"] = actual_duration
+        audio_segment = create_audio_segment(audio_path, start_time, segment_duration, audio, actual_duration)
         
         # 6. 添加音频效果（如果指定了）
         if audio.get('audio_effect'):
@@ -445,11 +453,31 @@ def update_audio_time_params(audio: dict, start_time: int, end_time: int):
     audio['end'] = end_time
 
 
-def create_audio_segment(audio_path: str, start_time: int, segment_duration: int, audio: dict):
+def _clamped_source_duration(segment_duration: int, audio: dict, actual_duration: Optional[int] = None) -> int:
+    speed = audio.get('speed', 1.0)
+    try:
+        speed = float(speed)
+    except (TypeError, ValueError):
+        speed = 1.0
+    if speed <= 0:
+        speed = 1.0
+
+    source_duration = max(1, int(segment_duration * speed))
+    if actual_duration is None:
+        actual_duration = audio.get("_actual_duration")
+    if actual_duration:
+        source_duration = min(source_duration, max(1, int(actual_duration)))
+    return source_duration
+
+
+def create_audio_segment(audio_path: str, start_time: int, segment_duration: int, audio: dict, actual_duration: Optional[int] = None):
     """创建音频片段对象"""
+    source_duration = _clamped_source_duration(segment_duration, audio, actual_duration)
+
     audio_segment = draft.AudioSegment(
         material=audio_path,
         target_timerange=trange(start=start_time, duration=segment_duration),
+        source_timerange=trange(start=0, duration=source_duration),
         volume=audio['volume']
     )
     return audio_segment
@@ -468,19 +496,22 @@ def add_segment_with_overlap_handling(script: ScriptFile, track_name: str, audio
             offset = 100
             max_attempts = 10
             attempts = 0
-            
+
+            source_duration = _clamped_source_duration(segment_duration, audio)
+
             while attempts < max_attempts:
                 try:
                     adjusted_start = start_time + offset
                     logger.info(f"Attempt {attempts + 1}: Adjusting segment start time from {start_time} to {adjusted_start}")
-                    
+
                     # 重新创建片段，使用调整后的时间
                     adjusted_audio_segment = draft.AudioSegment(
                         material=audio_path,
                         target_timerange=trange(start=adjusted_start, duration=segment_duration),
+                        source_timerange=trange(start=0, duration=source_duration),
                         volume=audio['volume']
                     )
-                    
+
                     # 再次尝试添加片段
                     script.add_segment(adjusted_audio_segment, track_name)
                     logger.info(f"Successfully added adjusted segment with start time {adjusted_start}")
@@ -591,6 +622,7 @@ def create_processed_item(item: Dict[str, Any]) -> Dict[str, Any]:
         "start": item["start"],
         "end": item["end"],
         "volume": item.get("volume", 1.0),  # 默认音量 1.0
+        "speed": item.get("speed", 1.0),
         "audio_effect": item.get("audio_effect", None)  # 默认无音频效果
     }
 
@@ -600,6 +632,10 @@ def validate_numeric_ranges(processed_item: Dict[str, Any], index: int):
     if processed_item["volume"] < 0.0 or processed_item["volume"] > 2.0:
         logger.warning(f"Volume value {processed_item['volume']} out of range [0.0, 2.0], using default 1.0")
         processed_item["volume"] = 1.0
+
+    if not isinstance(processed_item["speed"], (int, float)) or processed_item["speed"] < 0.5 or processed_item["speed"] > 2.0:
+        logger.warning(f"Speed value {processed_item['speed']} out of range [0.5, 2.0], using default 1.0")
+        processed_item["speed"] = 1.0
 
     if not isinstance(processed_item["start"], (int, float)) or processed_item["start"] < 0:
         logger.error(f"the {index}th item has invalid start time: {processed_item['start']}")

@@ -1,30 +1,23 @@
-import electronService from "@/services/electronService";
-
 import "./index.less";
 
-// 顶部导航组件
 function TopHeader({ onTabChange, selectedTab }) {
   const handleTabClick = (tab) => {
     onTabChange(tab);
   };
+
   return (
     <div className="top-header">
       <div className="top-nav">
-        <div
-          className={`top-nav-item logo`}
-          onClick={() => handleTabClick("download")}
-        >
-          剪映小助手(免费客户端)
+        <div className="top-nav-item logo" onClick={() => handleTabClick("aiMix")}>
+          <span className="logo-mark">CM</span>
+          <span>CapCut Mate</span>
         </div>
         <div className="top-nav-group">
           <div
-            className={`top-nav-item`}
-            onClick={() => {
-              handleTabClick("download");
-              electronService.openExternalUrl("https://jcaigc.cn");
-            }}
+            className={`top-nav-item ${selectedTab === "aiMix" ? "active" : ""}`}
+            onClick={() => handleTabClick("aiMix")}
           >
-            前往官网
+            AI 混剪
           </div>
           <div
             className={`top-nav-item ${selectedTab === "history" ? "active" : ""}`}
@@ -39,8 +32,12 @@ function TopHeader({ onTabChange, selectedTab }) {
             配置中心
           </div>
         </div>
+        <button className="top-action" onClick={() => handleTabClick("aiMix")}>
+          开始混剪
+        </button>
       </div>
     </div>
   );
 }
+
 export default TopHeader;

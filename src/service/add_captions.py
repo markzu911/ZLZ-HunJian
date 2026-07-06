@@ -24,6 +24,7 @@ from src.utils import helper
 from src.schemas.add_captions import ShadowInfo
 from src.service.get_text_effects import resolve_text_effect
 from src.utils.draft_lock_manager import DraftLockManager
+from src.service.narration_workflow import strip_visible_section_labels
 
 
 FONT_ALIAS_MAP = {
@@ -217,6 +218,11 @@ def add_captions(
         segment_infos = []
         for i, caption in enumerate(caption_items):
             try:
+                caption["text"] = _clean_caption_text_for_draft(caption.get("text", ""))
+                if not caption["text"]:
+                    logger.info(f"Skipping empty caption after section label cleanup: {i+1}/{len(caption_items)}")
+                    continue
+
                 logger.info(f"Processing caption {i+1}/{len(caption_items)}, text: {caption['text'][:20]}...")
                 
                 segment_id, text_id, segment_info = add_caption_to_draft(
@@ -744,6 +750,11 @@ def apply_keyword_highlight(text_segment: TextSegment, keywords: str, keyword_co
             # 添加到文本片段的额外样式中
             text_segment.extra_styles.append(highlight_style)
             start_pos = end_pos
+
+
+def _clean_caption_text_for_draft(text: Any) -> str:
+    value = strip_visible_section_labels(str(text or ""))
+    return value.strip().strip(" \t\r\n，。！？；、,.!?;:：…")
 
 
 def parse_captions_data(json_str: str) -> List[Dict[str, Any]]:

@@ -1,8 +1,14 @@
 *.pyc
 .venv
+.env
 ./dist
 /.qoder
 /output
 /temp
 /logs
 /db
+config/local_settings.json
+*.egg-info/
+__pycache__/
+node_modules/
+dist/

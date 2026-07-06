@@ -15,7 +15,7 @@ from src.pyJianYingDraft.video_segment import VideoSegment
 
 import asyncio
 from src.utils.logger import logger
-from src.pyJianYingDraft import ScriptFile, trange, IntroType
+from src.pyJianYingDraft import ScriptFile, trange, IntroType, OutroType, GroupAnimationType
 import src.pyJianYingDraft as draft
 from src.utils.draft_cache import DRAFT_CACHE
 from exceptions import CustomException, CustomError
@@ -274,9 +274,17 @@ def _add_videos_internal(
     # 4. 从缓存中获取草稿
     script: ScriptFile = DRAFT_CACHE[draft_id]
 
-    # 5. 添加视频轨道（非主轨；叠层与 add_images / add_captions / add_filters 等一致，按全局调用顺序递增 render_index）
-    track_name = f"video_track_{helper.gen_unique_id()}"
-    script.add_track_ordered(track_type=draft.TrackType.video, track_name=track_name)
+    # 5. 使用主轨道（main_track）如果存在，否则创建新的视频轨道
+    # 主轨道是剪映识别草稿已编辑的关键
+    main_track_name = "main_track"
+    if main_track_name in script.tracks:
+        track_name = main_track_name
+        logger.info(f"Using existing main_track for videos")
+    else:
+        # 如果主轨道不存在，创建新的视频轨道
+        track_name = f"video_track_{helper.gen_unique_id()}"
+        script.add_track_ordered(track_type=draft.TrackType.video, track_name=track_name)
+        logger.info(f"Created new video track: {track_name}")
 
     # 6. 遍历视频信息，添加视频到草稿中的指定轨道，收集片段 ID 与片段信息
     segment_ids = []
@@ -448,15 +456,24 @@ def add_video_to_draft(
         # 6. 创建视频片段
         # 用户传入 volume 范围为 [0, 10]，剪映内部范围为 [0, 10]
         raw_volume = video.get('volume', 1.0)
+        source_start = int(video.get("source_start", 0) or 0)
+        source_end = int(video.get("source_end", source_start + display_duration) or (source_start + display_duration))
+        source_start = max(0, min(source_start, max(0, video_material.duration - 1)))
+        if source_end <= source_start:
+            source_end = source_start + display_duration
+        source_duration = max(1, min(source_end - source_start, max(1, video_material.duration - source_start)))
+
         video_segment = draft.VideoSegment(
             material=video_material, 
             target_timerange=trange(start=video['start'], duration=display_duration),
-            source_timerange=trange(start=0, duration=min(video_material.duration, display_duration)),
+            source_timerange=trange(start=source_start, duration=source_duration),
             speed=speed,  # 使用计算出的速度
             volume=raw_volume,
             clip_settings=clip_settings
         )
-        logger.info(f"video_path: {video_path}, start: {video['start']}, target_duration: {target_duration}, display_duration: {display_duration}, speed: {speed}, raw_volume: {raw_volume}")
+        logger.info(f"video_path: {video_path}, start: {video['start']}, source_start: {source_start}, source_duration: {source_duration}, target_duration: {target_duration}, display_duration: {display_duration}, speed: {speed}, raw_volume: {raw_volume}")
+
+        _apply_video_animations(video_segment, video)
 
         # 6. 添加转场效果（如果指定了）
         transition_name = video.get('transition')
@@ -508,6 +525,49 @@ def find_transition_type_by_name(transition_name: str) -> Optional[draft.Transit
     except ValueError:
         logger.warning(f"Transition type not found for name: {transition_name}")
         return None
+
+
+def _apply_video_animations(video_segment: draft.VideoSegment, video: dict) -> None:
+    animation_specs = [
+        ("in_animation", "in_animation_duration", "in"),
+        ("out_animation", "out_animation_duration", "out"),
+        ("loop_animation", "loop_animation_duration", "group"),
+    ]
+    for name_key, duration_key, animation_type in animation_specs:
+        animation_name = video.get(name_key)
+        if not animation_name:
+            continue
+        try:
+            animation_enum = map_video_animation_name_to_enum(str(animation_name), animation_type)
+            if not animation_enum:
+                logger.warning(f"Video animation '{animation_name}' not found for type {animation_type}")
+                continue
+            duration = _optional_int(video.get(duration_key))
+            video_segment.add_animation(animation_enum, duration=duration)
+            logger.info(f"Added video animation '{animation_name}' ({animation_type}) with duration {duration}")
+        except Exception as exc:
+            logger.warning(f"Failed to add video animation '{animation_name}': {exc}")
+
+
+def _optional_int(value: Any) -> Optional[int]:
+    if value is None or value == "":
+        return None
+    return int(value)
+
+
+def map_video_animation_name_to_enum(animation_name: str, animation_type: str):
+    enum_type = {
+        "in": IntroType,
+        "out": OutroType,
+        "group": GroupAnimationType,
+    }.get(animation_type)
+    if enum_type is None:
+        return None
+    for attr_name in dir(enum_type):
+        attr = getattr(enum_type, attr_name)
+        if isinstance(attr, enum_type) and attr.value.title == animation_name:
+            return attr
+    return None
 
 
 def parse_video_data(json_str: str) -> List[Dict[str, Any]]:
@@ -581,6 +641,13 @@ def parse_video_data(json_str: str) -> List[Dict[str, Any]]:
         else:
             duration = end - start
         
+        source_start = int(item.get("source_start", 0) or 0)
+        source_end = int(item.get("source_end", source_start + duration) or (source_start + duration))
+        if source_start < 0:
+            source_start = 0
+        if source_end <= source_start:
+            source_end = source_start + duration
+
         # 创建处理后的对象，设置默认值
         processed_item = {
             "video_url": item["video_url"],
@@ -589,9 +656,17 @@ def parse_video_data(json_str: str) -> List[Dict[str, Any]]:
             "start": start,
             "end": end,
             "duration": duration,
+            "source_start": source_start,
+            "source_end": source_end,
             "mask": item.get("mask", None),  # 默认值 None
             "transition": item.get("transition", None),  # 默认值 None
             "transition_duration": item.get("transition_duration", 500000),  # 默认值 500000
+            "in_animation": item.get("in_animation", None),
+            "out_animation": item.get("out_animation", None),
+            "loop_animation": item.get("loop_animation", None),
+            "in_animation_duration": item.get("in_animation_duration", None),
+            "out_animation_duration": item.get("out_animation_duration", None),
+            "loop_animation_duration": item.get("loop_animation_duration", None),
             "volume": item.get("volume", 1.0)  # 默认值 1.0
         }
         

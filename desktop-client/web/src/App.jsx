@@ -14,13 +14,13 @@ import { ToastContainer } from "react-toastify";
 
 import TopHeader from "./components/Header";
 import HistoryPage from "./pages/History";
-import MainPage from "./pages/Download";
 import ConfigCenter from "./pages/ConfigCenter";
+import AiMixPage from "./pages/AiMix";
 import { useEffect, useState } from "react";
 import { fetchAppVersion } from "./utils/const";
 
 function App() {
-  const [selectedTab, setSelectedTab] = useState("download");
+  const [selectedTab, setSelectedTab] = useState("aiMix");
   const [appVersion, setAppVersion] = useState("");
 
   useEffect(() => {
@@ -28,7 +28,7 @@ function App() {
   }, []);
 
   const tabMap = {
-    download: <MainPage />,
+    aiMix: <AiMixPage />,
     history: <HistoryPage />,
     config: <ConfigCenter />,
   };
@@ -37,13 +37,7 @@ function App() {
       {/* <Router> */}
       <TopHeader onTabChange={setSelectedTab} selectedTab={selectedTab} />
       <div className="main-content flex-1">
-        {tabMap[selectedTab] || <MainPage />}
-        {/* <Routes>
-            <Route path="*" element={<Navigate replace to="/" />} />
-            <Route path="/" element={<MainPage />} />
-            <Route path="/history" element={<HistoryPage />} />
-            <Route path="/config" element={<ConfigCenter />} />
-          </Routes> */}
+        {tabMap[selectedTab] || <AiMixPage />}
       </div>
       <div className="app-footer">当前版本号：v{appVersion}</div>
       <ToastContainer style={{ top: "55px" }} />

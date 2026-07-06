@@ -1,0 +1,14 @@
+{
+  "options": [
+    {
+      "id": "builtin_audio_1",
+      "label": "Jianying free built-in audio 1",
+      "material": null
+    },
+    {
+      "id": "builtin_audio_2",
+      "label": "Jianying free built-in audio 2",
+      "material": null
+    }
+  ]
+}

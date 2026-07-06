@@ -1,126 +1,132 @@
-/**
- * Electron API服务层
- * 封装Electron API调用，实现浏览器和Electron环境的兼容
- */
+import axios from "axios";
 
-import axios from 'axios';
+const LOCAL_API_BASE = "http://127.0.0.1:30000/openapi/capcut-mate/v1";
 
-// 检查是否在Electron环境中
-const isElectron = () => {
-  return window && window.electronAPI;
-};
+const isElectron = () => Boolean(window?.electronAPI);
 
-// 空实现或模拟实现（用于浏览器环境）
 const mockElectronAPI = {
   getConfigData: async () => {
-    console.warn('Electron API not available in browser: getConfigData');
-    return { targetDirectory: '' };
-  },
-  getDownloadLog: async () => {
-    console.warn('Electron API not available in browser: getDownloadLog');
-    return [];
-  },
-  onFileOperationLog: (callback) => {
-    console.warn('Electron API not available in browser: onFileOperationLog');
-    return () => {}; // 返回空的卸载函数
-  },
-  removeAllFileOperationLogListeners: () => {
-    console.warn('Electron API not available in browser: removeAllFileOperationLogListeners');
-  },
-  getUrlJsonData: async (url) => {
-    console.warn('Electron API not available in browser: getUrlJsonData');
-    // 在浏览器环境中，可以直接使用axios请求
     try {
-      // const response = await fetch(url);
-      // return response.json();
-      return {};
+      const response = await axios.get(`${LOCAL_API_BASE}/local_config`, {
+        timeout: 5000,
+      });
+      return { targetDirectory: response.data?.draft_save_path || "" };
     } catch (error) {
-      console.error('Error fetching data in browser:', error);
-      return { code: -1, message: 'Browser fetch failed' };
+      console.error("Failed to load local backend config:", error);
+      return { targetDirectory: "" };
     }
   },
-  saveFile: async (options) => {
-    console.warn('Electron API not available in browser: saveFile');
-    alert('保存文件功能仅在桌面应用中可用');
-    return { success: false, message: 'Not available in browser' };
+  getDownloadLog: async () => [],
+  onFileOperationLog: () => () => {},
+  removeAllFileOperationLogListeners: () => {},
+  getUrlJsonData: async (url) => {
+    try {
+      const response = await axios.get(url, { timeout: 30000 });
+      return response.data;
+    } catch (error) {
+      console.error("Failed to fetch URL JSON data:", error);
+      return { code: -1, message: "Browser fetch failed" };
+    }
   },
-  clearDownloadLog: () => {
-    console.warn('Electron API not available in browser: clearDownloadLog');
-  },
+  saveFile: async () => ({
+    success: false,
+    message: "Browser mode uses the local backend install endpoint.",
+  }),
+  clearDownloadLog: () => {},
   openExternalUrl: (url) => {
-    console.warn('Electron API not available in browser: openExternalUrl');
-    window.open(url, '_blank');
+    window.open(url, "_blank");
   },
-  updateDraftPath: async () => {
-    console.warn('Electron API not available in browser: updateDraftPath');
-    alert('选择路径功能仅在桌面应用中可用');
-    return { success: false, message: 'Not available in browser' };
+  updateDraftPath: async () => ({
+    success: false,
+    message: "浏览器版不能弹出系统路径选择器，请在输入框中手动输入剪映草稿路径，然后点击保存。",
+  }),
+  saveDraftPath: async (path) => {
+    try {
+      const response = await axios.post(
+        `${LOCAL_API_BASE}/local_config`,
+        { draft_save_path: path },
+        { timeout: 10000 }
+      );
+      return {
+        success: true,
+        targetDir: response.data?.draft_save_path || path,
+        message: "剪映草稿路径已保存",
+      };
+    } catch (error) {
+      console.error("Failed to save draft path:", error);
+      return {
+        success: false,
+        message: error?.response?.data?.message || error.message || "保存路径失败",
+      };
+    }
+  },
+  detectDraftPath: async () => {
+    try {
+      const response = await axios.get(`${LOCAL_API_BASE}/local_config`, {
+        timeout: 5000,
+      });
+      return { targetDirectory: response.data?.draft_save_path || "" };
+    } catch (error) {
+      console.error("Failed to detect draft path:", error);
+      return { targetDirectory: "" };
+    }
   },
   checkUrlAccess: async (url) => {
-    console.warn('Electron API not available in browser: checkUrlAccess');
     try {
-      // 在浏览器环境中，使用axios请求
-      const response = await axios({
-        method: "HEAD",
-        url: url,
-        timeout: 5000
-      });
+      const response = await axios.head(url, { timeout: 5000 });
       return { accessible: response.status < 400 };
     } catch (error) {
-      console.error('Error checking URL accessibility in browser:', error);
+      console.error("Failed to check URL access:", error);
       return { accessible: false };
     }
   },
-  getHistoryRecord: async () => {
-    console.warn('Electron API not available in browser: getHistoryRecord');
-    return [];
-  },
-  getAppVersion: async () => {
-    return null;
-  },
+  getHistoryRecord: async () => [],
+  getAppVersion: async () => null,
 };
 
-// 实际的Electron API（用于Electron环境）
 const electronAPI = {
-  getConfigData: async () => {
-    return await window.electronAPI.getConfigData();
-  },
-  getDownloadLog: async () => {
-    return await window.electronAPI.getDownloadLog();
-  },
-  onFileOperationLog: async (callback) => {
-    return await window.electronAPI.onFileOperationLog(callback);
-  },
+  getConfigData: async () => window.electronAPI.getConfigData(),
+  getDownloadLog: async () => window.electronAPI.getDownloadLog(),
+  onFileOperationLog: async (callback) =>
+    window.electronAPI.onFileOperationLog(callback),
   removeAllFileOperationLogListeners: () => {
     window.electronAPI.removeAllFileOperationLogListeners();
   },
-  getUrlJsonData: async (url) => {
-    return await window.electronAPI.getUrlJsonData(url);
-  },
-  saveFile: async (options) => {
-    return await window.electronAPI.saveFile(options);
-  },
+  getUrlJsonData: async (url) => window.electronAPI.getUrlJsonData(url),
+  saveFile: async (options) => window.electronAPI.saveFile(options),
   clearDownloadLog: () => {
     window.electronAPI.clearDownloadLog();
   },
-  checkUrlAccess: async (url) => {
-    return await window.electronAPI.checkUrlAccess(url);
-  },
+  checkUrlAccess: async (url) => window.electronAPI.checkUrlAccess(url),
   openExternalUrl: (url) => {
     window.electronAPI.openExternalUrl(url);
   },
-  updateDraftPath: async () => {
-    return await window.electronAPI.updateDraftPath();
+  updateDraftPath: async () => window.electronAPI.updateDraftPath(),
+  saveDraftPath: async (path) => {
+    try {
+      const response = await axios.post(
+        `${LOCAL_API_BASE}/local_config`,
+        { draft_save_path: path },
+        { timeout: 10000 }
+      );
+      return {
+        success: true,
+        targetDir: response.data?.draft_save_path || path,
+        message: "剪映草稿路径已保存",
+      };
+    } catch (error) {
+      console.error("Failed to save draft path:", error);
+      return {
+        success: false,
+        message: error?.response?.data?.message || error.message || "保存路径失败",
+      };
+    }
   },
-  getHistoryRecord: async () => {
-    return await window.electronAPI.getHistoryRecord();
-  },
-  getAppVersion: async () => {
-    return await window.electronAPI.getAppVersion();
-  },
+  detectDraftPath: async () => window.electronAPI.getConfigData(),
+  getHistoryRecord: async () => window.electronAPI.getHistoryRecord(),
+  getAppVersion: async () => window.electronAPI.getAppVersion(),
 };
 
-// 根据环境选择使用哪个API实现
-const electronService = isElectron() && window.electronAPI ? electronAPI : mockElectronAPI;
+const electronService = isElectron() ? electronAPI : mockElectronAPI;
 
 export default electronService;

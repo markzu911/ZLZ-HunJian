@@ -1,7 +1,11 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+import config
 from src.router import v1_router
 from src.utils.draft_downloader import download_draft
 from src.utils.logger import logger
@@ -29,11 +33,22 @@ app: FastAPI = FastAPI(title="CapCut Mate API", version="1.0", lifespan=lifespan
 
 # 2. 注册路由
 app.include_router(router=v1_router, prefix="/openapi/capcut-mate", tags=["capcut-mate"])
+app.mount("/output", StaticFiles(directory=os.path.join(config.PROJECT_ROOT, "output")), name="output")
 
 # 3. 添加中间件（最后注册的 TraceContextMiddleware 最先处理请求，用于 W3C trace_id）
 app.add_middleware(middleware_class=PrepareMiddleware)
 app.add_middleware(middleware_class=ResponseMiddleware)
 app.add_middleware(middleware_class=TraceContextMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:9000",
+        "http://127.0.0.1:9000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # 4. 打印所有路由
 for r in app.routes:

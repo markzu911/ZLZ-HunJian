@@ -16,6 +16,7 @@ from .metadata import TransitionType, FilterType
 from .metadata import IntroType, OutroType, GroupAnimationType
 from .metadata import TextIntro, TextOutro, TextLoopAnim
 from .metadata import AudioSceneEffectType
+from .metadata import ToneEffectType
 from .metadata import VideoSceneEffectType, VideoCharacterEffectType
 
 from .track import TrackType
@@ -210,6 +211,7 @@ __all__ = [
     "TextOutro",
     "TextLoopAnim",
     "AudioSceneEffectType",
+    "ToneEffectType",
     "VideoSceneEffectType",
     "VideoCharacterEffectType",
     "CropSettings",

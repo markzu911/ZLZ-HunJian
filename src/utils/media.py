@@ -1,5 +1,6 @@
 import subprocess
 import os
+from pathlib import Path
 from typing import Optional
 from src.utils.logger import logger
 
@@ -27,7 +28,7 @@ def get_media_duration(file_path: str) -> Optional[int]:
             
         # 使用 ffprobe 获取媒体信息
         cmd = [
-            "ffprobe",
+            _ffprobe_path(),
             "-v", "error",
             "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1",
@@ -96,3 +97,26 @@ def get_media_duration_formatted(file_path: str) -> Optional[str]:
     milliseconds = int((total_seconds % 1) * 1000)
     
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
+
+
+def _ffprobe_path() -> str:
+    project_root = Path(__file__).resolve().parents[2]
+    bundled = project_root / "tools" / "ffprobe.exe"
+    if bundled.is_file():
+        return str(bundled)
+    hyperframes_probe = (
+        project_root
+        / "hyperframes"
+        / "node_modules"
+        / ".bun"
+        / "ffprobe-static@3.1.0"
+        / "node_modules"
+        / "ffprobe-static"
+        / "bin"
+        / "win32"
+        / "x64"
+        / "ffprobe.exe"
+    )
+    if hyperframes_probe.is_file():
+        return str(hyperframes_probe)
+    return "ffprobe"
